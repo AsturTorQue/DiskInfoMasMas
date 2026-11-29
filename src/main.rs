@@ -11,7 +11,7 @@ mod drive_picker;
 mod summary;
 mod fake_ui;
 mod fakecheck;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod rawcheck;
 mod cli;
 mod health;
@@ -389,7 +389,10 @@ impl App {
         self.bench.dirs = dirs.clone();
         self.bench.dir_idx = b_idx.unwrap_or(0);
         // After a test the chosen partition may be gone (unmounted): fall back to its whole drive.
-        let fallback = after.and_then(|dev| dirs.iter().position(|n| n.0 == PathBuf::from(format!("/dev/{dev}"))));
+        let fallback = after.and_then(|dev| {
+            let whole = self.pick_disks().iter().find(|d| d.dev == dev).map(bench_ui::whole_path).unwrap_or_else(|| PathBuf::from(format!("/dev/{dev}")));
+            dirs.iter().position(|n| n.0 == whole)
+        });
         self.fake.dir_idx = f_idx.or(fallback).unwrap_or(0);
         self.fake.dirs = dirs;
     }
@@ -2180,7 +2183,7 @@ fn main() -> eframe::Result<()> {
     }
     // `diskinfo list`, `diskinfo health`... run in the terminal without opening a window.
     // The quick fake-drive test runs a copy of this program as root (see rawcheck.rs).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if args.get(1).map(String::as_str) == Some("rawcheck") {
         std::process::exit(rawcheck::helper_main(&args));
     }

@@ -63,16 +63,13 @@ impl App {
     /// not mounted) when the quick test may work on it directly (Linux): its device, its size and
     /// the partitions to unmount first. Never for a drive that holds the system or the home folder.
     pub(crate) fn raw_target(&self, dir: &Path) -> Option<(String, u64, Vec<String>)> {
-        if !cfg!(any(target_os = "linux", target_os = "macos")) {
-            return None;
-        }
         // A folder chosen by hand is tested with files in it, like H2testw does.
         if self.custom_dirs.iter().any(|c| c == dir) {
             return None;
         }
         let mut best: Option<(usize, &crate::disks::Disk)> = None;
         for d in self.pick_disks() {
-            if Path::new(&format!("/dev/{}", d.dev)) == dir && best.is_none() {
+            if crate::bench_ui::whole_path(d) == dir && best.is_none() {
                 best = Some((0, d));
             }
             for p in &d.partitions {
@@ -91,8 +88,18 @@ impl App {
         if crate::drive_picker::is_system_disk(d) || d.dev.is_empty() || d.size_bytes == 0 || !d.dev.chars().all(|c| c.is_ascii_alphanumeric()) {
             return None;
         }
-        let to_unmount = d.partitions.iter().filter(|p| !p.mounts.is_empty()).map(|p| format!("/dev/{}", p.name)).collect();
-        Some((format!("/dev/{}", d.dev), d.size_bytes, to_unmount))
+        let whole = crate::bench_ui::whole_path(d).to_string_lossy().into_owned();
+        if !crate::rawcheck::valid_drive(&whole) {
+            return None;
+        }
+        // Linux and macOS: the partitions to unmount; Windows: the drive letters to lock.
+        let to_unmount = d
+            .partitions
+            .iter()
+            .filter(|p| !p.mounts.is_empty())
+            .map(|p| if cfg!(windows) { p.name.clone() } else { format!("/dev/{}", p.name) })
+            .collect();
+        Some((whole, d.size_bytes, to_unmount))
     }
 
     pub(crate) fn fake_open(&mut self) {
@@ -360,7 +367,6 @@ impl App {
                 h.cancel.store(true, Ordering::Relaxed);
             }
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if start && f.quick {
             if let Some((dev, size, unmount)) = raw {
                 start = false;
@@ -388,10 +394,17 @@ impl App {
                         Err(e) => Some(e.to_string()),
                     }
                 });
+                // Windows: the helper locks the drive letters itself, as administrator.
+                #[cfg(windows)]
+                let failed: Option<String> = None;
+                #[cfg(windows)]
+                let letters = unmount.clone();
+                #[cfg(not(windows))]
+                let letters = Vec::new();
                 match failed {
                     None => {
                         f.after_dev = dev.strip_prefix("/dev/").map(str::to_string);
-                        f.handle = Some(crate::rawcheck::start(dev));
+                        f.handle = Some(crate::rawcheck::start(dev, letters));
                     }
                     Some(e) => {
                         let mut s = State::new(&fakecheck::Config { dir: PathBuf::new(), bytes: 0, quick: true });

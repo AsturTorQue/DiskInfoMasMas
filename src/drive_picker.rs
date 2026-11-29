@@ -33,8 +33,12 @@ enum Access {
 pub(crate) fn is_system_disk(d: &Disk) -> bool {
     const SYSTEM: [&str; 8] = ["/boot", "/usr", "/etc", "/sysroot", "/home", "/var/home", "/var/lib", "/opt"];
     let win = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-    d.partitions.iter().flat_map(|p| p.mounts.iter()).any(|m| {
-        m == "/" || m == "/var" || m.eq_ignore_ascii_case(&win) || SYSTEM.iter().any(|s| m == s || m.starts_with(&format!("{s}/")))
+    // Partition mount points and the disk's own list (Windows gives "C:\" in one and "C:" in the other).
+    d.partitions.iter().flat_map(|p| p.mounts.iter()).chain(d.mounts.iter()).any(|m| {
+        m == "/"
+            || m == "/var"
+            || m.trim_end_matches('\\').eq_ignore_ascii_case(win.trim_end_matches('\\'))
+            || SYSTEM.iter().any(|s| m == s || m.starts_with(&format!("{s}/")))
     })
 }
 
@@ -149,7 +153,7 @@ impl App {
                 // on Windows) are left out; a disk with none left is not listed at all.
                 let usable = d.partitions.iter().any(|p| show_none || access_of(entry_of(p, dirs), dirs) != Access::None);
                 let whole_ok = mode == PickMode::FakeQuick
-                    && dirs.iter().any(|e| e.0 == Path::new(&format!("/dev/{}", d.dev)) && self.raw_target(&e.0).is_some());
+                    && dirs.iter().any(|e| e.0 == crate::bench_ui::whole_path(d) && self.raw_target(&e.0).is_some());
                 if !usable && !whole_ok {
                     continue;
                 }
@@ -158,7 +162,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     // Header: model, device, size and what kind of disk it is (wraps when narrow).
                     ui.horizontal_wrapped(|ui| {
-                        let whole = dirs.iter().position(|e| e.0 == Path::new(&format!("/dev/{}", d.dev)));
+                        let whole = dirs.iter().position(|e| e.0 == crate::bench_ui::whole_path(d));
                         match whole.filter(|w| mode == PickMode::FakeQuick && self.raw_target(&dirs[*w].0).is_some()) {
                             Some(w) => {
                                 // The whole drive can be chosen for the quick test.
@@ -277,7 +281,7 @@ impl App {
             ui.add_space(2.0);
             // Folders chosen by hand are always listed; the rest only when everything is shown.
             let others: Vec<usize> = (0..dirs.len())
-                .filter(|i| !matched[*i] && !dirs[*i].0.starts_with("/dev/") && (all || self.custom_dirs.contains(&dirs[*i].0)))
+                .filter(|i| !matched[*i] && !crate::bench_ui::is_device_path(&dirs[*i].0) && (all || self.custom_dirs.contains(&dirs[*i].0)))
                 .collect();
             visible.extend(others.iter().cloned());
             if !shown_any {

@@ -179,6 +179,22 @@ pub(crate) fn mount_device(dev: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// The path that names a whole drive for the quick test: "/dev/sdb", "/dev/disk4", or on Windows
+/// "\\.\PhysicalDrive3".
+pub(crate) fn whole_path(d: &crate::disks::Disk) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(n) = d.path_label.strip_prefix("PhysicalDrive") {
+        return PathBuf::from(format!(r"\\.\PhysicalDrive{n}"));
+    }
+    PathBuf::from(format!("/dev/{}", d.dev))
+}
+
+/// True for a path that names a device (a drive or a partition), not a folder.
+pub(crate) fn is_device_path(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    s.starts_with("/dev/") || s.starts_with(r"\\.\")
+}
+
 const LOCKED: &str = " [x]";
 
 /// The label as shown: the marker of a folder without write access becomes words.
@@ -253,10 +269,10 @@ impl App {
             }
         }
         // Every whole drive, for the quick fake-drive test.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         for d in self.pick_disks() {
             if !d.dev.is_empty() && !d.partitions.is_empty() {
-                out.push((PathBuf::from(format!("/dev/{}", d.dev)), format!("/dev/{} — {}{WHOLE}", d.dev, d.model)));
+                let w = whole_path(d);
+                out.push((w.clone(), format!("{} — {}{WHOLE}", w.display(), d.model)));
             }
         }
         out

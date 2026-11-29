@@ -23,7 +23,57 @@ fn update(state: &Shared, f: impl FnOnce(&mut State)) {
     f(&mut state.lock().unwrap_or_else(|e| e.into_inner()));
 }
 
+/// A drive name the helper accepts: "/dev/sdb", "/dev/disk4" or "\\.\PhysicalDrive3".
+pub(crate) fn valid_drive(dev: &str) -> bool {
+    dev.strip_prefix("/dev/").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()))
+        || dev.strip_prefix(r"\\.\PhysicalDrive").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Windows: takes the drive's volumes (drive letters) away from Windows for the test: locked and
+/// dismounted, so nothing writes to them meanwhile. They come back when the handles close.
+#[cfg(windows)]
+fn lock_volumes(letters: &[String]) -> io::Result<Vec<std::fs::File>> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Ioctl::{FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    let mut held = Vec::new();
+    for l in letters {
+        let letter = l.trim_end_matches(['\\', ':']);
+        if letter.len() != 1 || !letter.chars().all(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let path = format!(r"\\.\{letter}:");
+        let f = {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ | FILE_SHARE_WRITE
+            std::fs::OpenOptions::new().read(true).write(true).share_mode(0x1 | 0x2).open(&path)?
+        };
+        let mut ret = 0u32;
+        // SAFETY: a valid volume handle; these control codes take no buffers.
+        let locked = unsafe {
+            DeviceIoControl(f.as_raw_handle() as _, FSCTL_LOCK_VOLUME, std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut ret, std::ptr::null_mut())
+        };
+        if locked == 0 {
+            return Err(io::Error::other(format!("{letter}: is in use (close the programs and windows that use it)")));
+        }
+        // SAFETY: as above.
+        unsafe {
+            DeviceIoControl(f.as_raw_handle() as _, FSCTL_DISMOUNT_VOLUME, std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut ret, std::ptr::null_mut());
+        }
+        held.push(f);
+    }
+    Ok(held)
+}
+
 /// Whether any partition of the drive (or the drive) is mounted.
+#[cfg(windows)]
+fn mounted(_dev: &str) -> bool {
+    // Its volumes are locked and dismounted by `lock_volumes` before the test.
+    false
+}
+
+/// Whether any partition of the drive (or the drive) is mounted.
+#[cfg(not(windows))]
 fn mounted(dev: &str) -> bool {
     #[cfg(target_os = "linux")]
     let text = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
@@ -40,6 +90,13 @@ fn mounted(dev: &str) -> bool {
 
 /// Opens the drive for reading and writing past the system's cache.
 fn open_drive(dev: &str) -> io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE; FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH
+        return std::fs::OpenOptions::new().read(true).write(true).share_mode(0x1 | 0x2).custom_flags(0x2000_0000 | 0x8000_0000).open(dev);
+    }
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     #[cfg(target_os = "linux")]
     {
@@ -60,6 +117,34 @@ fn open_drive(dev: &str) -> io::Result<std::fs::File> {
     }
 }
 
+#[cfg(windows)]
+fn size_of(f: &std::fs::File) -> io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Ioctl::{GET_LENGTH_INFORMATION, IOCTL_DISK_GET_LENGTH_INFO};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    let mut info = GET_LENGTH_INFORMATION { Length: 0 };
+    let mut ret = 0u32;
+    // SAFETY: a valid drive handle and an out-buffer of the size this request writes.
+    let ok = unsafe {
+        DeviceIoControl(
+            f.as_raw_handle() as _,
+            IOCTL_DISK_GET_LENGTH_INFO,
+            std::ptr::null(),
+            0,
+            &mut info as *mut _ as *mut _,
+            std::mem::size_of::<GET_LENGTH_INFORMATION>() as u32,
+            &mut ret,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(info.Length as u64)
+    }
+}
+
+#[cfg(unix)]
 fn size_of(f: &std::fs::File) -> io::Result<u64> {
     use std::os::fd::AsRawFd;
     #[cfg(target_os = "macos")]
@@ -219,11 +304,13 @@ fn finish(state: &Shared, result: io::Result<bool>) {
 /// as JSON now and then, and a last one when it ends.
 pub fn helper_main(args: &[String]) -> i32 {
     let dev = args.get(2).cloned().unwrap_or_default();
-    let valid = dev.strip_prefix("/dev/").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()));
-    if !valid {
-        eprintln!("usage: diskinfo rawcheck /dev/<drive> [--cancel-file FILE]");
+    if !valid_drive(&dev) {
+        eprintln!("usage: diskinfo rawcheck /dev/<drive> | \\\\.\\PhysicalDrive<n> [--cancel-file FILE] [--state-file FILE] [--lock X:]");
         return 2;
     }
+    // Windows: the drive letters to lock for the test.
+    #[cfg(windows)]
+    let letters: Vec<String> = args.windows(2).filter(|w| w[0] == "--lock").map(|w| w[1].clone()).collect();
     let cancel_file = args.iter().position(|a| a == "--cancel-file").and_then(|i| args.get(i + 1)).cloned();
     // macOS asks for the password through a call that only answers at the end: the state goes
     // to this file too, for the window to read as the test runs.
@@ -256,6 +343,14 @@ pub fn helper_main(args: &[String]) -> i32 {
             }
         })
     };
+    #[cfg(windows)]
+    let locks = lock_volumes(&letters);
+    #[cfg(windows)]
+    let result = match &locks {
+        Ok(_) => core(&dev, &state, &cancel),
+        Err(e) => Err(io::Error::other(e.to_string())),
+    };
+    #[cfg(not(windows))]
     let result = core(&dev, &state, &cancel);
     let failed = result.is_err();
     finish(&state, result);
@@ -268,6 +363,7 @@ pub fn helper_main(args: &[String]) -> i32 {
 
 // ------------------------------------------------------------------------- the window's side
 
+#[cfg(unix)]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -419,14 +515,91 @@ fn run_as_root(dev: &str, state: &Shared, cancel: &Arc<AtomicBool>) -> Result<()
     }
 }
 
-/// Starts the quick test on the raw drive `dev` ("/dev/sdb"); same handle as the file tests.
-pub fn start(dev: String) -> Handle {
+/// Windows: the helper is this same program, started as administrator (the UAC prompt) with
+/// PowerShell's Start-Process; it locks the drive letters given and writes its progress to a
+/// state file that this side reads.
+#[cfg(windows)]
+fn run_as_root_win(dev: &str, letters: &[String], state: &Shared, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    if !valid_drive(dev) {
+        return Err("not a drive".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = crate::platform::data_dir().ok_or("no data folder")?;
+    let _ = std::fs::create_dir_all(&dir);
+    let (cancel_file, state_file) = (dir.join("raw-cancel"), dir.join("raw-state.json"));
+    let _ = std::fs::remove_file(&cancel_file);
+    let _ = std::fs::remove_file(&state_file);
+    // Arguments for the helper, each in double quotes (paths may have spaces; none has quotes).
+    let mut helper_args = format!(
+        "rawcheck \"{dev}\" --cancel-file \"{}\" --state-file \"{}\"",
+        cancel_file.display(),
+        state_file.display()
+    );
+    for l in letters.iter().filter(|l| l.len() <= 3 && l.chars().next().is_some_and(|c| c.is_ascii_alphabetic())) {
+        helper_args.push_str(&format!(" --lock {}", l.trim_end_matches('\\')));
+    }
+    let ps = format!(
+        "$p = Start-Process -FilePath '{}' -ArgumentList '{}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
+        exe.display().to_string().replace('\'', "''"),
+        helper_args.replace('\'', "''"),
+    );
+    let mut child = crate::platform::command("powershell")
+        .args(["-NoProfile", "-Command", &ps])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("powershell: {e}"))?;
+    let mut last: Option<State> = None;
+    let read_state = |last: &mut Option<State>| {
+        if let Ok(text) = std::fs::read_to_string(&state_file) {
+            if let Ok(s) = serde_json::from_str::<State>(&text) {
+                update(state, |cur| *cur = s.clone());
+                *last = Some(s);
+            }
+        }
+    };
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = std::fs::write(&cancel_file, b"stop");
+        }
+        read_state(&mut last);
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            break st;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    };
+    read_state(&mut last);
+    let mut err_text = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        use std::io::Read;
+        let _ = e.read_to_string(&mut err_text);
+    }
+    let _ = std::fs::remove_file(&cancel_file);
+    let _ = std::fs::remove_file(&state_file);
+    match last {
+        Some(s) if !s.running() => Ok(()),
+        // Start-Process fails with "canceled by the user" when the UAC prompt is refused.
+        _ if err_text.to_lowercase().contains("cancel") => Err("administrator rights were not granted".into()),
+        _ => Err(format!("the test stopped before it finished (code {}) {}", status.code().map_or("?".into(), |c| c.to_string()), err_text.trim())),
+    }
+}
+
+/// Starts the quick test on the raw drive `dev` ("/dev/sdb", "\\.\PhysicalDrive3"); `letters`
+/// are its drive letters to lock on Windows. Same handle as the file tests.
+pub fn start(dev: String, letters: Vec<String>) -> Handle {
     let state: Shared = Arc::new(Mutex::new(State::new(&Config { dir: PathBuf::new(), bytes: 0, quick: true })));
     update(&state, |s| s.phase = Phase::Writing);
     let cancel = Arc::new(AtomicBool::new(false));
     let (s, c) = (state.clone(), cancel.clone());
     std::thread::spawn(move || {
-        if let Err(e) = run_as_root(&dev, &s, &c) {
+        #[cfg(windows)]
+        let result = run_as_root_win(&dev, &letters, &s, &c);
+        #[cfg(not(windows))]
+        let result = {
+            let _ = &letters;
+            run_as_root(&dev, &s, &c)
+        };
+        if let Err(e) = result {
             update(&s, |s| s.phase = Phase::Failed(e));
         }
     });
