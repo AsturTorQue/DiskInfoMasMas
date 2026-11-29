@@ -2308,7 +2308,9 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         })
     };
+    startup_log(&format!("opening the window ({:?})", options.renderer));
     let result = eframe::run_native(APP_NAME, options, make());
+    startup_log(&format!("first way: {}", result.as_ref().map(|_| "closed normally".to_string()).unwrap_or_else(|e| e.to_string())));
     // Windows: no usable Direct3D/Vulkan device (some virtual machines, remote desktops, old
     // drivers): try OpenGL before giving up.
     #[cfg(windows)]
@@ -2335,6 +2337,7 @@ fn main() -> eframe::Result<()> {
 fn report_startup_error(msg: &str) {
     let text = format!("{APP_NAME} {}: {msg}", env!("CARGO_PKG_VERSION"));
     eprintln!("{text}");
+    startup_log(&format!("error: {msg}"));
     if let Some(dir) = platform::config_dir() {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("startup-error.log"), format!("{text}\n"));
@@ -2415,12 +2418,59 @@ fn software_gl_relaunch(args: &[String]) -> bool {
     if !ok {
         return false;
     }
-    std::process::Command::new(dst.join(name))
+    startup_log(&format!("software OpenGL: starting {}", dst.join(name).display()));
+    let child = std::process::Command::new(dst.join(name))
         .args(args.iter().skip(1))
         .arg("--software-gl")
         .current_dir(&dst)
-        .spawn()
-        .is_ok()
+        // Mesa would try its Direct3D 12 driver first; the plain software one works everywhere.
+        .env("GALLIUM_DRIVER", "llvmpipe")
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            startup_log(&format!("software OpenGL: could not start it: {e}"));
+            return false;
+        }
+    };
+    // If the copy dies at once (a crash, a missing file), say so here: it may not get to.
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Ok(Some(status)) = child.try_wait() {
+            let code = status.code().map(|c| format!("0x{:08X}", c as u32)).unwrap_or_else(|| "?".into());
+            startup_log(&format!("software OpenGL: the copy ended at once, code {code}"));
+            if !status.success() {
+                report_startup_error(&format!(
+                    "the software OpenGL copy closed at once (code {code}). Details: {}",
+                    startup_log_path().map(|p| p.display().to_string()).unwrap_or_default()
+                ));
+            }
+            return true;
+        }
+    }
+    startup_log("software OpenGL: the copy is running");
+    true
+}
+
+#[cfg(windows)]
+fn startup_log_path() -> Option<PathBuf> {
+    platform::config_dir().map(|d| d.join("startup.log"))
+}
+
+/// Windows: a line in startup.log (in the settings folder) for each step of opening the window,
+/// so a window that never shows can be explained.
+fn startup_log(msg: &str) {
+    #[cfg(windows)]
+    if let Some(p) = startup_log_path() {
+        use std::io::Write;
+        let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = writeln!(f, "{t} [{}] {APP_NAME} {}: {msg}", std::process::id(), env!("CARGO_PKG_VERSION"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = msg;
 }
 
 /// A crash in a Windows program without a console is silent: say what happened instead.
@@ -2430,4 +2480,19 @@ fn install_crash_report() {
         report_startup_error(&info.to_string());
         default(info);
     }));
+    // A crash inside a system library (a graphics driver, OpenGL) is no Rust panic: catch it too.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS};
+        unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
+            // SAFETY: Windows passes valid pointers to the exception being raised.
+            let code = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()).map(|r| r.ExceptionCode as u32).unwrap_or(0) };
+            report_startup_error(&format!("the program crashed (Windows exception 0x{code:08X})"));
+            0 // EXCEPTION_CONTINUE_SEARCH: let Windows end the program as usual
+        }
+        // SAFETY: installs a plain function as the process-wide handler.
+        unsafe {
+            SetUnhandledExceptionFilter(Some(on_crash));
+        }
+    }
 }
