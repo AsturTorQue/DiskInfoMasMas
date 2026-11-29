@@ -2249,9 +2249,12 @@ fn main() -> eframe::Result<()> {
     }
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    // A copy started next to Mesa's software OpenGL (see `software_gl_relaunch`) goes straight to OpenGL.
+    #[cfg(windows)]
+    let software_gl = args.iter().any(|a| a == "--software-gl");
     #[cfg(windows)]
     {
-        options.renderer = eframe::Renderer::Wgpu;
+        options.renderer = if software_gl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
         options.wgpu_options = windows_wgpu_options();
     }
     #[cfg(windows)]
@@ -2310,11 +2313,17 @@ fn main() -> eframe::Result<()> {
     // drivers): try OpenGL before giving up.
     #[cfg(windows)]
     let result = match result {
-        Err(first) => eframe::run_native(APP_NAME, glow_options, make()).map_err(|second| {
+        Err(first) if !software_gl => eframe::run_native(APP_NAME, glow_options, make()).map_err(|second| {
             eframe::Error::AppCreation(format!("Direct3D/Vulkan: {first}\nOpenGL: {second}").into())
         }),
-        ok => ok,
+        other => other,
     };
+    // No usable graphics at all (a virtual machine without 3D, a basic display driver): run again
+    // with the software OpenGL that comes in the mesa\ folder.
+    #[cfg(windows)]
+    if result.is_err() && !software_gl && software_gl_relaunch(&args) {
+        return Ok(());
+    }
     if let Err(e) = &result {
         report_startup_error(&e.to_string());
     }
@@ -2368,6 +2377,50 @@ fn windows_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
             .ok_or_else(|| format!("no graphics device among {} found", adapters.len()))
     }));
     WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(create), ..Default::default() }
+}
+
+/// Windows: starts a copy of this program in a folder that also holds Mesa's opengl32.dll, so
+/// Windows loads that one (software OpenGL, works on any PC) instead of its own, which on PCs
+/// without graphics drivers only offers OpenGL 1.1. Returns false when there is no Mesa
+/// (the arm64 build) or the copy could not be made.
+#[cfg(windows)]
+fn software_gl_relaunch(args: &[String]) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Some(dir) = exe.parent() else { return false };
+    let mesa = dir.join("mesa");
+    let dlls = ["opengl32.dll", "libgallium_wgl.dll"];
+    if !dlls.iter().all(|d| mesa.join(d).is_file()) {
+        return false;
+    }
+    let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return false };
+    let dst = base.join("DiskInfo").join("software-gl");
+    if std::fs::create_dir_all(&dst).is_err() {
+        return false;
+    }
+    // Copy only what changed (the Mesa library is large).
+    let copy = |from: &std::path::Path, to: &std::path::Path| -> bool {
+        let same = matches!((std::fs::metadata(from), std::fs::metadata(to)), (Ok(a), Ok(b)) if a.len() == b.len() && a.modified().ok() <= b.modified().ok());
+        same || std::fs::copy(from, to).is_ok()
+    };
+    let name = exe.file_name().unwrap_or_default();
+    let mut ok = copy(&exe, &dst.join(name));
+    for d in dlls {
+        ok &= copy(&mesa.join(d), &dst.join(d));
+    }
+    // The bundled smartctl is looked for next to the program.
+    let smartctl = dir.join("smartctl.exe");
+    if smartctl.is_file() {
+        ok &= copy(&smartctl, &dst.join("smartctl.exe"));
+    }
+    if !ok {
+        return false;
+    }
+    std::process::Command::new(dst.join(name))
+        .args(args.iter().skip(1))
+        .arg("--software-gl")
+        .current_dir(&dst)
+        .spawn()
+        .is_ok()
 }
 
 /// A crash in a Windows program without a console is silent: say what happened instead.

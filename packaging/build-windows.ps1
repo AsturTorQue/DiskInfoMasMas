@@ -4,10 +4,15 @@
 #   packaging\build-windows.ps1 -Target aarch64-pc-windows-msvc -Arch arm64 -Smartctl target\smartctl.exe
 # smartctl.exe comes from packaging/build-smartctl.sh windows-x86_64 (built with mingw-w64);
 # Windows on ARM runs that x64 build through its built-in emulation.
+#
+# -Mesa (x64 only): a folder with Mesa's opengl32.dll and libgallium_wgl.dll (software OpenGL).
+# They go into mesa\ and are only used when the PC has no usable graphics (virtual machines,
+# basic display drivers): the program then runs a copy of itself next to them.
 param(
     [Parameter(Mandatory)] [string] $Target,
     [Parameter(Mandatory)] [string] $Arch,
-    [Parameter(Mandatory)] [string] $Smartctl
+    [Parameter(Mandatory)] [string] $Smartctl,
+    [string] $Mesa = ""
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -25,6 +30,17 @@ Copy-Item "LICENSE" "$stage\licenses\LICENSE-DiskInfoMasMas.txt"
 Copy-Item "LICENSE-CrystalDiskInfo.txt" "$stage\licenses\"
 Copy-Item "CREDITS.md" "$stage\licenses\"
 Copy-Item "target\smartmontools-license\COPYING" "$stage\licenses\COPYING-smartmontools.txt"
+if ($Mesa -ne "") {
+    New-Item -ItemType Directory -Path "$stage\mesa" | Out-Null
+    Copy-Item "$Mesa\opengl32.dll" "$stage\mesa\"
+    Copy-Item "$Mesa\libgallium_wgl.dll" "$stage\mesa\"
+    Set-Content -Path "$stage\licenses\Mesa.txt" -Encoding UTF8 -Value @"
+mesa\opengl32.dll and mesa\libgallium_wgl.dll: Mesa 3D (software OpenGL, llvmpipe), MIT license,
+unmodified build from https://github.com/pal1000/mesa-dist-win (release 26.3.1).
+Mesa source and licenses: https://gitlab.freedesktop.org/mesa/mesa (docs/license.rst).
+DiskInfo++ only uses them on PCs without usable graphics (virtual machines, basic display drivers).
+"@
+}
 Set-Content -Path "$stage\LEEME - README.txt" -Encoding UTF8 -Value @"
 DiskInfo++
 ==========

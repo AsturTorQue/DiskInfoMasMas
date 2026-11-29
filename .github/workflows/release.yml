@@ -79,9 +79,22 @@ jobs:
         with:
           name: smartctl-windows
           path: target
+      # Software OpenGL (Mesa llvmpipe) for PCs without usable graphics, x64 only (Mesa has no
+      # arm64 Windows build). Pinned release, checked against its SHA-256.
+      - name: Mesa (software OpenGL)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+          Invoke-WebRequest -Uri $url -OutFile target\mesa.7z
+          $hash = (Get-FileHash target\mesa.7z -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1") { throw "Mesa download does not match its SHA-256" }
+          7z e target\mesa.7z -otarget\mesa x64\opengl32.dll x64\libgallium_wgl.dll -y
       - name: Build zip
         shell: pwsh
-        run: packaging\build-windows.ps1 -Target ${{ matrix.target }} -Arch ${{ matrix.arch }} -Smartctl target\smartctl.exe
+        run: |
+          $mesa = if ("${{ matrix.arch }}" -eq "x64") { "target\mesa" } else { "" }
+          packaging\build-windows.ps1 -Target ${{ matrix.target }} -Arch ${{ matrix.arch }} -Smartctl target\smartctl.exe -Mesa $mesa
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
