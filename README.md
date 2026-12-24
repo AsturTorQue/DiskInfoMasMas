@@ -132,7 +132,9 @@ Every system only lets administrators talk to disks directly.
 - **Windows:** without administrator rights the app lists disks, sizes and drive letters;
   **Restart as administrator** opens it again with a UAC prompt to read S.M.A.R.T.
 - **macOS:** **Read S.M.A.R.T.** runs `smartctl` as administrator through the standard macOS
-  password dialog.
+  password dialog. macOS does not allow reading S.M.A.R.T. from external USB drives (not even as
+  administrator) unless a third-party driver such as "SAT SMART Driver" is installed; their
+  partitions, speed and fake-drive tests work as usual.
 
 ## Build
 
@@ -205,7 +207,9 @@ página de versiones (Releases): <https://github.com/AsturTorque/DiskInfoMasMas/
   ver la salud pulsa **Reiniciar como administrador**.
 - **macOS** (Intel y Apple silicon): descomprime y mueve `DiskInfo++.app` a Aplicaciones. La primera
   vez, clic derecho → **Abrir** → **Abrir**, porque no está firmada por Apple. **Leer S.M.A.R.T.**
-  pide tu contraseña.
+  pide tu contraseña. macOS no permite leer el S.M.A.R.T. de unidades externas USB (ni como
+  administrador) salvo instalando un controlador de terceros como «SAT SMART Driver»; sus
+  particiones y las pruebas de velocidad y de unidad falsa sí funcionan.
 
 Además del estado S.M.A.R.T., las pestañas **Particiones** (mapa del disco, sistema de archivos,
 espacio usado y libre, montaje, tipo) y **Detalles** (capacidad exacta, WWN, sectores, última

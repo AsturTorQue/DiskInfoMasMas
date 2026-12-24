@@ -1082,6 +1082,13 @@ impl eframe::App for App {
 
             let d = self.disks[self.selected.min(self.disks.len() - 1)].clone();
             let th = self.settings.thresholds_for(&d);
+            // macOS cannot read S.M.A.R.T. from external USB drives: say so plainly.
+            if cfg!(target_os = "macos") && !d.smart_read && d.interface.to_uppercase().contains("USB") {
+                egui::Frame::new().fill(pal.banner_bg).stroke(egui::Stroke::new(1.0_f32, pal.banner_stroke)).corner_radius(4).inner_margin(6).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(self.tr("no_smart_mac_usb")).color(pal.banner_text));
+                });
+            }
             ui.vertical_centered(|ui| {
                 // A very long name (some systems give a device path) is cut, never wider than the window.
                 let model: String = if d.model.chars().count() > 60 { d.model.chars().take(57).collect::<String>() + "…" } else { d.model.clone() };
