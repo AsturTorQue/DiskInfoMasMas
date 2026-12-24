@@ -68,6 +68,8 @@ struct Settings {
     zoom: u32,
     /// Start when the person logs in (minimised).
     autostart: bool,
+    /// macOS: do not show the "give administrator rights" window at start again.
+    admin_hint_off: bool,
 }
 
 impl Default for Settings {
@@ -88,6 +90,7 @@ impl Default for Settings {
             hide_no_smart: false,
             zoom: 100,
             autostart: false,
+            admin_hint_off: false,
         }
     }
 }
@@ -142,6 +145,8 @@ struct App {
     folder_rx: Option<Receiver<Result<Option<PathBuf>, String>>>,
     scan_admin: bool,
     needs_admin: bool,
+    /// macOS: the "give administrator rights" window was already shown (or closed) in this run.
+    admin_hint_done: bool,
     direct_ok: bool,
     message: Option<&'static str>,
     show_thresholds: bool,
@@ -228,6 +233,7 @@ impl App {
             folder_rx: None,
             scan_admin: false,
             needs_admin: false,
+            admin_hint_done: false,
             direct_ok: false,
             message: None,
             show_thresholds: false,
@@ -1512,6 +1518,7 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(cur.x.max(w), cur.y.max(h))));
             }
         }
+        self.admin_hint_window(ctx);
         self.tick_storage(ctx);
         self.bench_window(ctx);
         self.fake_window(ctx);
@@ -2507,6 +2514,57 @@ fn install_crash_report() {
         // SAFETY: installs a plain function as the process-wide handler.
         unsafe {
             SetUnhandledExceptionFilter(Some(on_crash));
+        }
+    }
+}
+
+impl App {
+    /// macOS: when the disks could not be read without administrator rights, a window at start
+    /// suggests giving them (one password prompt) to use every feature.
+    fn admin_hint_window(&mut self, ctx: &egui::Context) {
+        let show = (cfg!(target_os = "macos") || std::env::var_os("DISKINFO_ADMIN_HINT").is_some())
+            && self.needs_admin
+            && !self.admin_hint_done
+            && !self.settings.admin_hint_off
+            && self.scanning.is_none();
+        if !show {
+            return;
+        }
+        let lang = self.settings.language;
+        let mut action = 0;
+        egui::Window::new(t(lang, "admin_hint_title"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(460.0)
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(t(lang, "admin_hint_text"));
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(egui::Button::new(RichText::new(t(lang, "admin_hint_yes")).strong()).min_size(Vec2::new(0.0, 32.0))).clicked() {
+                        action = 1;
+                    }
+                    if ui.button(t(lang, "admin_hint_later")).clicked() {
+                        action = 2;
+                    }
+                    if ui.button(t(lang, "admin_hint_never")).clicked() {
+                        action = 3;
+                    }
+                });
+            });
+        match action {
+            1 => {
+                self.admin_hint_done = true;
+                self.read_as_admin();
+            }
+            2 => self.admin_hint_done = true,
+            3 => {
+                self.admin_hint_done = true;
+                self.settings.admin_hint_off = true;
+                self.settings.save();
+            }
+            _ => {}
         }
     }
 }
