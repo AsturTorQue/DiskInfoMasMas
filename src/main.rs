@@ -2285,6 +2285,10 @@ fn main() -> eframe::Result<()> {
             if try_bench {
                 app.try_bench = true;
                 app.bench_open();
+                // The first folder that can be written to (not a whole drive or a locked mount).
+                if let Some(i) = app.bench.dirs.iter().position(|d| !bench_ui::dir_label_locked(&d.1) && !bench_ui::is_device_path(&d.0)) {
+                    app.bench.dir_idx = i;
+                }
                 app.bench.size_idx = 0;
                 app.bench.secs = 1;
                 app.bench.interval = 0;
