@@ -419,7 +419,9 @@ pub fn apply_windows(d: &mut Disk, id: u64, j: &Value) {
 pub fn from_diskutil(d: &mut Disk) {
     let id = d.dev.trim_start_matches("/dev/").to_string();
     set_detail(d, "d_path", format!("/dev/{id}"));
-    let Ok(out) = crate::platform::command("diskutil").args(["list", "-plist", &id]).output() else {
+    // The whole list: an APFS partition's volumes (and their mount points) live on a separate,
+    // synthesized disk that a listing of this disk alone leaves out.
+    let Ok(out) = crate::platform::command("diskutil").args(["list", "-plist"]).output() else {
         return;
     };
     let Ok(root) = plist::Value::from_reader_xml(&out.stdout[..]) else { return };

@@ -1593,16 +1593,20 @@ impl App {
             ui.label(RichText::new(self.tr("smart_hidden")).italics().color(pal.muted));
             return;
         }
-        egui::Grid::new("attrs").striped(true).num_columns(7).spacing([10.0, 2.0]).min_row_height(ROW).show(ui, |ui| {
-            for (h, help) in [
-                ("", ""),
-                ("ID", ""),
-                (self.tr("col_name"), ""),
-                (self.tr("col_current"), self.tr("h_col_current")),
-                (self.tr("col_worst"), self.tr("h_col_worst")),
-                (self.tr("col_threshold"), self.tr("h_col_threshold")),
-                (self.tr("col_raw"), self.tr("h_col_raw")),
-            ] {
+        // NVMe drives have no Current/Worst/Threshold (only raw values): those columns are left out.
+        let nvme = d.is_nvme;
+        if nvme && !d.attrs.is_empty() {
+            ui.label(RichText::new(self.tr("nvme_no_thresh")).small().color(pal.muted));
+        }
+        egui::Grid::new("attrs").striped(true).num_columns(if nvme { 4 } else { 7 }).spacing([10.0, 2.0]).min_row_height(ROW).show(ui, |ui| {
+            let mut heads = vec![("", ""), ("ID", ""), (self.tr("col_name"), "")];
+            if !nvme {
+                heads.push((self.tr("col_current"), self.tr("h_col_current")));
+                heads.push((self.tr("col_worst"), self.tr("h_col_worst")));
+                heads.push((self.tr("col_threshold"), self.tr("h_col_threshold")));
+            }
+            heads.push((self.tr("col_raw"), self.tr("h_col_raw")));
+            for (h, help) in heads {
                 let r = ui.label(RichText::new(h).strong());
                 if !help.is_empty() {
                     r.on_hover_text(help);
@@ -1612,10 +1616,11 @@ impl App {
             if d.attrs.is_empty() {
                 ui.label("");
                 ui.label("");
-                ui.label(RichText::new(self.tr("no_smart")).italics().color(pal.muted));
+                // macOS cannot read S.M.A.R.T. through USB without an extra driver.
+                let key = if cfg!(target_os = "macos") && d.interface.to_uppercase().contains("USB") { "no_smart_mac_usb" } else { "no_smart" };
+                ui.label(RichText::new(self.tr(key)).italics().color(pal.muted));
                 ui.end_row();
             }
-            let nvme = d.is_nvme;
             for a in &d.attrs {
                 let (fill, _) = self.status_colors(a.status);
                 // The dot sits in its own cell, centred on the row's height.
@@ -1630,9 +1635,11 @@ impl App {
                 tip += &format!("\n\n{}: {}", self.tr("raw_decimal"), a.raw);
                 ui.label(name).on_hover_text(tip);
                 let n = |v: Option<u32>| v.map(|x| x.to_string()).unwrap_or_default();
-                ui.monospace(n(a.current));
-                ui.monospace(n(a.worst));
-                ui.monospace(n(a.thresh));
+                if !nvme {
+                    ui.monospace(n(a.current));
+                    ui.monospace(n(a.worst));
+                    ui.monospace(n(a.thresh));
+                }
                 ui.monospace(if nvme { format!("{:014X}", a.raw) } else { format!("{:012X}", a.raw) });
                 ui.end_row();
             }
