@@ -33,6 +33,13 @@ enum Access {
 pub(crate) fn is_system_disk(d: &Disk) -> bool {
     const SYSTEM: [&str; 8] = ["/boot", "/usr", "/etc", "/sysroot", "/home", "/var/home", "/var/lib", "/opt"];
     let win = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    // macOS: the startup disk carries the boot-support and recovery containers, and is disk0;
+    // treated as the system's even when its mount points could not be read.
+    if cfg!(target_os = "macos")
+        && (d.dev == "disk0" || d.partitions.iter().any(|p| p.kind.contains("Apple_APFS_ISC") || p.kind.contains("Apple_APFS_Recovery") || p.fs.contains("Apple_APFS_ISC")))
+    {
+        return true;
+    }
     // Partition mount points and the disk's own list (Windows gives "C:\" in one and "C:" in the other).
     d.partitions.iter().flat_map(|p| p.mounts.iter()).chain(d.mounts.iter()).any(|m| {
         m == "/"

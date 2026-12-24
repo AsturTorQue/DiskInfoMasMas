@@ -260,7 +260,13 @@ impl App {
         for d in self.pick_disks() {
             for p in &d.partitions {
                 let fs = p.fs.as_str();
-                let skip = fs.is_empty() || ["swap", "LVM", "raid", "crypto", "zfs_member"].iter().any(|k| fs.contains(k)) || p.kind.contains("EFI System");
+                // Not mountable as such: swap, containers (LVM, RAID, LUKS, ZFS, APFS: macOS mounts
+                // their volumes from a separate disk), and EFI system partitions.
+                let skip = fs.is_empty()
+                    || ["swap", "LVM", "raid", "crypto", "zfs_member", "APFS", "Apple_Boot", "Apple_KernelCoreDump"].iter().any(|k| fs.contains(k))
+                    || fs == "EFI"
+                    || p.kind.contains("EFI System")
+                    || !p.subs.is_empty();
                 if p.mounts.is_empty() && !skip && !p.name.is_empty() {
                     let dev = PathBuf::from(format!("/dev/{}", p.name));
                     let size = self.bytes_text(p.size);
