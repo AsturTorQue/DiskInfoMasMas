@@ -37,6 +37,11 @@ pub struct BenchUi {
     pub handle: Option<bench::Handle>,
     /// The last finished (or cancelled) run, shown while nothing runs.
     pub last: Option<State>,
+    /// The results of each folder or drive tested, kept apart: choosing another one shows its own
+    /// (or none), and coming back shows these again.
+    pub results: std::collections::HashMap<PathBuf, State>,
+    /// Where the running (or last) test was made.
+    pub run_dir: Option<PathBuf>,
     /// Start a run at the next frame (used by `--try-bench`).
     pub auto_start: bool,
     /// The folder the size was last adjusted for (so it is fitted once per folder, not every frame).
@@ -57,6 +62,8 @@ impl Default for BenchUi {
             nvme_profile: true,
             handle: None,
             last: None,
+            results: std::collections::HashMap::new(),
+            run_dir: None,
             auto_start: false,
             size_dir: None,
         }
@@ -309,10 +316,25 @@ impl App {
             } else {
                 self.bench.last = live.clone();
                 self.bench.handle = None;
+                if let (Some(dir), Some(done)) = (self.bench.run_dir.clone(), live.clone()) {
+                    self.bench.results.insert(dir, done);
+                }
             }
         }
         let running = self.bench.handle.is_some();
-        let state: Option<State> = live.or_else(|| self.bench.last.clone());
+        // While a test runs its live numbers; otherwise the results of the folder chosen now.
+        let chosen = self.bench.dirs.get(self.bench.dir_idx).map(|d| d.0.clone());
+        let state: Option<State> = if running {
+            live
+        } else {
+            match &chosen {
+                Some(dir) => self.bench.results.get(dir).cloned().or_else(|| {
+                    // Sample results (--demo) belong to no folder: shown everywhere.
+                    if self.bench.run_dir.is_none() { self.bench.last.clone() } else { None }
+                }),
+                None => self.bench.last.clone(),
+            }
+        };
 
         let mut b = std::mem::take(&mut self.bench);
         let mut start = std::mem::take(&mut b.auto_start);
@@ -540,6 +562,8 @@ impl App {
                     specs: if b.nvme_profile { bench::PROFILE_NVME.to_vec() } else { bench::PROFILE_DEFAULT.to_vec() },
                 };
                 b.last = None;
+                b.run_dir = Some(dir.clone());
+                b.results.remove(dir);
                 b.handle = Some(bench::start(cfg));
             }
         }
