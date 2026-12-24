@@ -70,6 +70,8 @@ struct Settings {
     autostart: bool,
     /// macOS: do not show the "give administrator rights" window at start again.
     admin_hint_off: bool,
+    /// The window about this system's limits was shown once at the first start.
+    limits_seen: bool,
 }
 
 impl Default for Settings {
@@ -91,6 +93,7 @@ impl Default for Settings {
             zoom: 100,
             autostart: false,
             admin_hint_off: false,
+            limits_seen: false,
         }
     }
 }
@@ -147,6 +150,8 @@ struct App {
     needs_admin: bool,
     /// macOS: the "give administrator rights" window was already shown (or closed) in this run.
     admin_hint_done: bool,
+    /// The window that lists what this system does not allow (Help menu; shown once at first start).
+    show_limits: bool,
     direct_ok: bool,
     message: Option<&'static str>,
     show_thresholds: bool,
@@ -234,6 +239,7 @@ impl App {
             scan_admin: false,
             needs_admin: false,
             admin_hint_done: false,
+            show_limits: false,
             direct_ok: false,
             message: None,
             show_thresholds: false,
@@ -936,6 +942,10 @@ impl eframe::App for App {
                     }
                 });
                 ui.menu_button(self.tr("menu_help"), |ui| {
+                    if ui.button(self.tr("limits_menu")).clicked() {
+                        self.show_limits = true;
+                        ui.close_menu();
+                    }
                     if ui.button(self.tr("about")).clicked() {
                         self.show_about = true;
                         ui.close_menu();
@@ -1525,7 +1535,16 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(cur.x.max(w), cur.y.max(h))));
             }
         }
-        self.admin_hint_window(ctx);
+        // The first time, before anything else, say what this system does not allow.
+        if !self.settings.limits_seen && !self.quiet {
+            self.settings.limits_seen = true;
+            self.settings.save();
+            self.show_limits = true;
+        }
+        self.limits_window(ctx);
+        if !self.show_limits {
+            self.admin_hint_window(ctx);
+        }
         self.tick_storage(ctx);
         self.bench_window(ctx);
         self.fake_window(ctx);
@@ -2296,6 +2315,9 @@ fn main() -> eframe::Result<()> {
             if open_window.as_deref() == Some("alerts") {
                 app.show_alerts = true;
             }
+            if open_window.as_deref() == Some("limits") {
+                app.show_limits = true;
+            }
             if try_bench {
                 app.try_bench = true;
                 app.bench_open();
@@ -2572,6 +2594,52 @@ impl App {
                 self.settings.save();
             }
             _ => {}
+        }
+    }
+}
+
+impl App {
+    /// What this system does not allow, by design, so nothing comes as a surprise.
+    fn limits_window(&mut self, ctx: &egui::Context) {
+        if !self.show_limits {
+            return;
+        }
+        let lang = self.settings.language;
+        let pal = self.pal();
+        let key = if cfg!(windows) {
+            "limits_windows"
+        } else if cfg!(target_os = "macos") {
+            "limits_macos"
+        } else {
+            "limits_linux"
+        };
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(t(lang, "limits_title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.set_max_width(520.0);
+                ui.label(RichText::new(t(lang, "limits_intro")).color(pal.muted));
+                ui.add_space(6.0);
+                for line in t(lang, key).split('\n').filter(|l| !l.trim().is_empty()) {
+                    ui.horizontal_top(|ui| {
+                        ui.label("•");
+                        ui.add(egui::Label::new(line.trim()).wrap());
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(t(lang, "limits_later")).small().color(pal.muted));
+                ui.add_space(4.0);
+                if ui.add(egui::Button::new(RichText::new(t(lang, "limits_ok")).strong()).min_size(Vec2::new(120.0, 30.0))).clicked() {
+                    close = true;
+                }
+            });
+        if !open || close {
+            self.show_limits = false;
         }
     }
 }
