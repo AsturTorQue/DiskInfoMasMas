@@ -11,7 +11,15 @@ Disk health (S.M.A.R.T.) and temperature for **Linux, Windows and macOS**, in th
 
 *Español más abajo.*
 
-![Screenshot (sample data)](docs/screenshot.png)
+![DiskInfo++: disk health, details and S.M.A.R.T. (sample data)](docs/screenshots/main.png)
+
+| | |
+|---|---|
+| ![Partitions](docs/screenshots/partitions.png) **Partitions** of each disk, with use and state | ![History](docs/screenshots/history.png) **History** of temperature, life and writes |
+| ![Speed test](docs/screenshots/speed-test.png) **Disk speed test** (sequential and random) | ![Fake drive check](docs/screenshots/fake-drive.png) **Fake drive check** (quick and full) |
+| ![Dark theme in Spanish](docs/screenshots/dark-es.png) **Themes and 6 languages** (here: dark, Spanish) | |
+
+*Screenshots made with sample disks (`--demo`).*
 
 ## Download
 
@@ -198,6 +206,13 @@ with each package.
 **DiskInfo++** muestra la salud (S.M.A.R.T.) y la temperatura de tus discos en **Linux, Windows y
 macOS**, al estilo de CrystalDiskInfo de hiyohiyo. Descarga el paquete de tu sistema desde la
 página de versiones (Releases): <https://github.com/AsturTorque/DiskInfoMasMas/releases>
+
+![DiskInfo++ en español con el tema oscuro (datos de ejemplo)](docs/screenshots/dark-es.png)
+
+Tiene también pestañas de **particiones** e **historial**, **prueba de velocidad del disco** y
+**comprobación de unidades falsas** (modo rápido y completo); mira las capturas de arriba. Cada
+sistema tiene limitaciones propias (por ejemplo, macOS no deja leer el S.M.A.R.T. de unidades USB
+externas): el programa las explica en **Ayuda > Limitaciones de este sistema…**.
 
 - **Linux** (Intel/AMD y ARM): marca el AppImage como ejecutable (clic derecho → Propiedades →
   «Es ejecutable») y ábrelo. Funciona en sistemas inmutables (Bazzite, Silverblue…) sin
