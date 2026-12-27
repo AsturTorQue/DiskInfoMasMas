@@ -151,9 +151,9 @@ mod tests {
 
     #[test]
     fn rule_mentions_only_smartctl_read() {
-        let r = rule_text("efren", "/usr/bin/smartctl");
+        let r = rule_text("ana", "/usr/bin/smartctl");
         assert!(r.contains(r#"var prog = "/usr/bin/smartctl";"#));
-        assert!(r.contains(r#"subject.user != "efren""#));
+        assert!(r.contains(r#"subject.user != "ana""#));
         assert!(r.contains(r#"" -j -a /dev/""#));
         assert!(r.contains(r#"" -j -x /dev/""#));
     }
@@ -164,6 +164,6 @@ mod print_rule {
     #[test]
     #[ignore]
     fn print() {
-        println!("{}", super::rule_text("efren", "/usr/bin/smartctl"));
+        println!("{}", super::rule_text("ana", "/usr/bin/smartctl"));
     }
 }

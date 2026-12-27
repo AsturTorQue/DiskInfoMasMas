@@ -180,6 +180,8 @@ struct App {
     shot: Option<Shot>,
     /// Screenshot and demo runs: no history saved, no notifications.
     quiet: bool,
+    /// Sample disks (`--demo`): the test windows list sample folders, never this computer's.
+    demo: bool,
     /// Shared with the background monitor: history, alert log, what it read last.
     core: monitor::Shared,
     show_alerts: bool,
@@ -256,6 +258,7 @@ impl App {
             show_pw: false,
             pw_task: None,
             tab: Tab::Smart,
+            demo,
             quiet: demo || shot.is_some(),
             core: {
                 let quiet = demo || shot.is_some();

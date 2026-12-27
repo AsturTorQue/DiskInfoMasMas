@@ -221,6 +221,22 @@ impl App {
     /// Folders of the disks on screen where a test file can be made, and the person's own folders.
     pub(crate) fn bench_folders(&self) -> Vec<(PathBuf, String)> {
         let mut out: Vec<(PathBuf, String)> = Vec::new();
+        // Sample disks: sample folders only (screenshots never show this computer's names).
+        if self.demo {
+            for d in self.pick_disks() {
+                for p in &d.partitions {
+                    for m in &p.mounts {
+                        let free = p.free.map(|f| format!(" · {} {}", self.bytes_text(f), t(self.settings.language, "col_free").to_lowercase())).unwrap_or_default();
+                        let system = m == "/" || m.starts_with("/boot");
+                        out.push((mount_dir(m), format!("{m} — {}{free}{}", d.model, if system { LOCKED } else { "" })));
+                    }
+                }
+            }
+            out.push((PathBuf::from("/home/ana"), "/ — Sample NVMe 1TB · 127.0 GB > /home/ana".into()));
+            out.push((PathBuf::from("/run/media/ana/USB"), "/run/media/ana/USB (vfat) · 29.8 GB".into()));
+            out.push((PathBuf::from("/home/ana/Documents"), "/home/ana/Documents".into()));
+            return out;
+        }
         let add = |dir: PathBuf, label: String, out: &mut Vec<(PathBuf, String)>| {
             let dir = plain_path(dir);
             let label = label.replace(r"\\?\", "");
